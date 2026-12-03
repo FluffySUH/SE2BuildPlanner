@@ -1,0 +1,114 @@
+# SE2 Build Planner
+
+A free Space Engineers 2 plugin that brings back the Space Engineers 1 style build planner: right-click
+the blocks you still have to build, then craft and collect their parts from anywhere on your conveyor
+network.
+
+> **Experimental.** This is an unofficial prototype, not made or checked by Keen Software House. Back up
+> your world before using it.
+
+## What it does
+
+- **Plan blocks.** Right-click an unfinished or projected block to add its missing parts to your plan.
+  Every planned block is listed down the left of the screen. There is no block limit.
+- **Craft what's missing.** Shift + right-click any connected block to queue crafting for parts that
+  aren't already in storage or being made.
+- **Collect parts.** Right-click a connected block to move planned parts into your inventory.
+- **Store everything.** Alt + right-click a connected block to send what you're carrying to storage
+  across the network, not only into the block you clicked.
+- **Edit the plan.** Press Tab and click the × next to a block to remove it.
+
+## Controls
+
+Hold a welder, a grinder or nothing.
+
+| Input | Looking at | What happens |
+|---|---|---|
+| Right-click | Unfinished or projected block | Adds it to the plan |
+| Ctrl + right-click | Projection | Adds the whole projection |
+| Shift + right-click | Finished block on a conveyor network | Queues crafting for missing parts |
+| Right-click | Finished block on a conveyor network | Takes planned parts from storage |
+| Alt + right-click | Finished block on a conveyor network | Stores your items (works with any tool in hand) |
+| Ctrl + Shift + right-click | Any block | Clears the plan |
+| Tab, then click × | The list on the left | Removes one block |
+
+Tools, weapons, ammo, consumables and datapads always stay with you when storing.
+
+### Changing the keys
+
+Create `keys.json` next to `SE2BuildPlanner.dll` and list only what you want to change:
+
+```json
+{
+  "plan": "Mouse::Middle",
+  "craftModifier": "Keyboard::Shift",
+  "allModifier": "Keyboard::Control",
+  "depositModifier": "Keyboard::Alt"
+}
+```
+
+## Install
+
+You need Space Engineers 2 from Steam, version 4.0.0.3169 or newer.
+
+1. Download the zip from [Releases](../../releases) and unzip it anywhere.
+2. Close the game if it's running.
+3. Double-click `launch.cmd`. It finds the game through Steam and starts it with the plugin.
+
+If it can't find Steam, run `.\find-game.ps1 -SteamDir "<folder containing steam.exe>"` once in
+PowerShell from that folder.
+
+To start from Steam instead, put this in the game's Launch Options with your own path. Separate several
+plugins with `;` inside the quotes.
+
+```text
+-plugins:"C:\path\to\SE2BuildPlanner.dll"
+```
+
+**To remove it,** start the game normally and delete the folder. The plan isn't stored in your world.
+
+## Is it safe?
+
+A plugin is code that runs with the same access to your PC as any other program, and this one isn't
+signed. Only run it if you trust where you got it. All the source code is in this repository, so you can
+read it or build it yourself.
+
+## Known limits
+
+- Single player only.
+- The plan is lost when you leave the world.
+- It only uses blocks owned by you or your faction.
+- Pipes with a dead end don't work. Click a pipe between two machines, or a container.
+- Right-click is left alone when the game uses it, for example with guns, drills and block deletion.
+- A game update can break it. If that happens, the plugin switches itself off and writes the reason to
+  its log.
+
+## Reporting a problem
+
+Open an [issue](../../issues) with what you did, what happened and your game version. Attach the newest
+file from `%APPDATA%\SpaceEngineers2\BuildPlanner\`.
+
+## Build from source
+
+You need the .NET SDK 9 or newer and the Steam version of the game. The project finds the game itself.
+
+- `run-game.ps1` builds the plugin and starts the game with it.
+- `package.ps1 -Version 0.1.0` makes the release zip in `dist\`.
+
+Code that touches the game is in `Game\`, and the on-screen list is in `PlanHud.cs`.
+
+## Credits
+
+- Inspired by the Space Engineers 1 build planner and the
+  [Easy Inventory](https://steamcommunity.com/sharedfiles/filedetails/?id=646796262) mod. No code from
+  either is used.
+- Made with AI assistance (Claude) and Keen's
+  [PrototypeEngineers skill](https://github.com/KeenSoftwareHouse/Se2PrototypeHubandSkill).
+- Uses [Harmony](https://github.com/pardeike/Harmony) by Andreas Pardeike.
+
+## Licence
+
+[MIT](LICENSE). Third-party licences are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). Keen's game
+terms don't allow making money from plugins without a written agreement with them.
+
+Space Engineers is a trademark of Keen Software House. This project isn't affiliated with them.
