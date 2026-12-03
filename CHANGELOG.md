@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0
+
+- The plan is saved with the world and restored when you load that save.
+- Orders extra parts when another craft will use up ones your plan needs.
+- A projected block you've started building isn't added to the plan a second time.
+- Can be compiled by Pulsar.
+
 ## 0.1.1
 
 - Right-click with an area welder plans every unfinished and projected block in its area, not just the one you aim at.

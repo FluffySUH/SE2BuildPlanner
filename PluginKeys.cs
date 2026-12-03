@@ -80,7 +80,10 @@ internal static class PluginKeys
         }
     }
 
-    private static string Folder => Path.GetDirectoryName(typeof(PluginKeys).Assembly.Location) ?? AppContext.BaseDirectory;
+    // Pulsar compiles the plugin in memory, so there is no DLL folder: use the log folder, never the game's.
+    private static string Folder => typeof(PluginKeys).Assembly.Location is { Length: > 0 } dll
+        ? Path.GetDirectoryName(dll)!
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SpaceEngineers2", "BuildPlanner");
 
     private static Dictionary<string, string> Load()
     {

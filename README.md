@@ -12,7 +12,9 @@ network.
 - **Plan blocks.** Right-click an unfinished or projected block to add its missing parts to your plan.
   Every planned block is listed down the left of the screen. There is no block limit.
 - **Craft what's missing.** Shift + right-click any connected block to queue crafting for parts that
-  aren't already in storage or being made.
+  aren't already in storage or being made. If another craft will use up parts your plan needs, extra ones
+  are ordered.
+- **Keep your plan.** It's saved whenever the game saves and comes back when you load that save.
 - **Collect parts.** Right-click a connected block to move planned parts into your inventory.
 - **Store everything.** Alt + right-click a connected block to send what you're carrying to storage
   across the network, not only into the block you clicked.
@@ -37,7 +39,8 @@ Tools, weapons, ammo, consumables and datapads always stay with you when storing
 
 ### Changing the keys
 
-Create `keys.json` next to `SE2BuildPlanner.dll` and list only what you want to change:
+Create `keys.json` next to `SE2BuildPlanner.dll` and list only what you want to change. If you use Pulsar, put it in
+`%APPDATA%\SpaceEngineers2\BuildPlanner\` instead.
 
 ```json
 {
@@ -66,7 +69,8 @@ plugins with `;` inside the quotes.
 -plugins:"C:\path\to\SE2BuildPlanner.dll"
 ```
 
-**To remove it,** start the game normally and delete the folder. The plan isn't stored in your world.
+**To remove it,** start the game normally and delete the folder. Nothing is stored in your world. Saved plans
+are in `%APPDATA%\SpaceEngineers2\BuildPlanner\plans\`.
 
 ## Is it safe?
 
@@ -77,7 +81,7 @@ read it or build it yourself.
 ## Known limits
 
 - Single player only.
-- The plan is lost when you leave the world.
+- Changes to the plan since the last save are lost when you leave without saving, like everything else.
 - It only uses blocks owned by you or your faction.
 - Pipes with a dead end don't work. Click a pipe between two machines, or a container.
 - Right-click is left alone when the game uses it, for example with guns, drills and block deletion.
@@ -94,9 +98,10 @@ file from `%APPDATA%\SpaceEngineers2\BuildPlanner\`.
 You need the .NET SDK 9 or newer and the Steam version of the game. The project finds the game itself.
 
 - `run-game.ps1` builds the plugin and starts the game with it.
-- `package.ps1 -Version 0.1.1` makes the release zip in `dist\`.
+- `package.ps1 -Version 0.2.0` makes the release zip in `dist\`.
 
-Code that touches the game is in `Game\`, and the on-screen list is in `PlanHud.cs`.
+Code that touches the game is in `Game\`. The on-screen list is in `PlanHud.cs`, the crafting maths in
+`CraftMath.cs` and plan saving in `PlanStore.cs`.
 
 ## Credits
 

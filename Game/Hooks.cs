@@ -1,53 +1,142 @@
 using Keen.Game2.Client.GameSystems.PlayerControl;
+using Keen.Game2.Game.SessionComponents;
 using Keen.Game2.Simulation.GameSystems.Ownership;
+using Keen.Game2.Simulation.RuntimeSystems.CoreScenes;
+using Keen.Game2.Simulation.RuntimeSystems.Saves;
+using Keen.VRage.Core;
 using Keen.VRage.Core.Game.Systems;
 using Keen.VRage.DCS.Scenes;
+using Keen.VRage.Library.Filesystem.StorageManagers;
+using Keen.VRage.Library.Utils;
 using SE2Core;
 
 namespace SE2BuildPlanner.Game;
 
-/// <summary>The plugin's one feature and its one game hook: the server scene's tick.</summary>
+/// <summary>
+/// Two features: the planner (one hook, the server scene's tick) and saving the plan (one hook, the
+/// game's "save finished" notice). If an update breaks saving, planning keeps working.
+/// </summary>
 [FeatureDeclarations]
 internal static class Hooks
 {
-    public static Feature Main = null!;
+    public static Feature Main = null!, Saving = null!;
 
     private static Session? _plannedIn;
+    private static Session? _loadedFor;
+    private static volatile IReadOnlyList<SavedEntry>? _restore;
+    private static Task _writes = Task.CompletedTask;
     private static IdentityId? _player;
 
     public static void Declare()
     {
         Main = Feature.Define("Build planner", f =>
             f.Postfix(typeof(Scene), "Tick", typeof(Hooks), nameof(AfterSceneTick)));
+        Saving = Feature.Define("Plan saved with the world", f =>
+            f.Postfix(typeof(SaveSessionComponent), "NotifyClientSaveCompletedAsync", typeof(Hooks), nameof(AfterSave)), Main);
     }
 
     /// <summary>Engine thread, 1 Hz.</summary>
-    public static void Tick() => Main.Run(() =>
+    public static void Tick()
     {
-        PlannerInput.Attach();
-        _player = Sessions.Client?.SessionComponents.TryGet<ClientPlayersSessionComponent>()?.LocalPlayerIdentity;
-        if (Sessions.Server == null && _plannedIn != null)
+        Main.Run(() =>
         {
-            _plannedIn = null; // the server tick resets the plan when it sees the next world
-            PlanHud.Hide();
+            PlannerInput.Attach();
+            _player = Sessions.Client?.SessionComponents.TryGet<ClientPlayersSessionComponent>()?.LocalPlayerIdentity;
+            if (_plannedIn != null && !ReferenceEquals(_plannedIn, Sessions.Server))
+            {
+                _plannedIn = null; // the server tick resets the plan when it sees the next world
+                PlanHud.Hide();
+            }
+            if (Sessions.Server == null || _player == null)
+                PlannerInput.Commands.Clear(); // never replay an old click later
+        });
+        Saving.Run(LoadSavedPlan);
+    }
+
+    /// <summary>Once per loaded world: read the plan that belongs to the save it was loaded from.</summary>
+    private static void LoadSavedPlan()
+    {
+        var server = Sessions.Server;
+        if (server == null)
+        {
+            _loadedFor = null;
+            _restore = null;
+            return;
         }
-        if (Sessions.Server == null || _player == null)
-            PlannerInput.Commands.Clear(); // never replay an old click later
-    });
+        if (ReferenceEquals(_loadedFor, server) || WorldOf(server) is not { } world)
+            return;
+        // The game fills this in at the very end of loading, so null means "still loading" or "never saved".
+        // Keep asking: giving up here would lose the stored plan at the next save.
+        if (world.SaveContainerId is not ContainerId save)
+            return;
+        _loadedFor = server;
+        var entries = PlanStore.Load(save.ToString(), world.SaveBackupId?.Id);
+        Log.Write($"Saved plan for this world: {entries.Count} block(s).");
+        if (entries.Count > 0)
+            _restore = entries;
+    }
+
+    private static WorldSessionComponent? WorldOf(Session session)
+    {
+        if (Singleton<VRageCore>.Instance.Engine?.Scene?.UserObject is not GameCoreScene scene)
+            return null;
+        foreach (var entity in scene.Entities)
+            if (entity.TryGet<WorldSessionComponent>() is { } world && ReferenceEquals(world.OwnedSession, session))
+                return world;
+        return null;
+    }
+
+    /// <summary>Runs for manual saves and autosaves, after the game has written the save.</summary>
+    private static void AfterSave(Session session, ContainerId containerId, BackupId? backupId)
+    {
+        if (!ReferenceEquals(session, Sessions.Server))
+            return;
+        bool planned = ReferenceEquals(_plannedIn, session);
+        if (!ReferenceEquals(_loadedFor, session))
+        {
+            // The stored plan hasn't been read yet. With nothing planned here, writing would only wipe it.
+            if (!planned)
+                return;
+            _loadedFor = session; // first save of a new world: what was planned here is the plan
+        }
+        string world = containerId.ToString();
+        string? backup = backupId?.Id;
+        // A restore still waiting for its tick is the current plan. Until the planner has run in this world,
+        // its snapshot still belongs to the previous one.
+        var plan = _restore ?? (planned ? Planner.Snapshot : []);
+        // One after the other, so a slow older write can't land on top of a newer one.
+        _writes = _writes.ContinueWith(_ =>
+        {
+            try
+            {
+                PlanStore.Save(world, backup, plan);
+                Log.Write($"Plan saved ({plan.Count} block(s), {backup ?? "main save"}).");
+            }
+            catch (Exception ex) { Log.Write($"Could not save the plan: {ex.Message}"); }
+        }, TaskScheduler.Default);
+    }
 
     /// <summary>Server thread: the only place the planner touches inventories and queues.</summary>
     private static void AfterSceneTick(Scene __instance)
     {
-        if (PlannerInput.Commands.IsEmpty)
+        if (PlannerInput.Commands.IsEmpty && _restore == null)
             return;
         var server = Sessions.Server;
-        if (server == null || !ReferenceEquals(server.Scene, __instance) || _player is not IdentityId player)
+        if (server == null || !ReferenceEquals(server.Scene, __instance))
             return;
         if (!ReferenceEquals(_plannedIn, server))
         {
             _plannedIn = server;
             Planner.Reset();
         }
+        if (_restore is { } saved)
+        {
+            try { Planner.Restore(saved); }
+            catch (Exception ex) { Log.Write($"Could not restore the plan: {ex}"); }
+            _restore = null;
+        }
+        if (_player is not IdentityId player)
+            return;
         while (PlannerInput.Commands.TryDequeue(out var request))
         {
             // One failing click must not switch the whole planner off.

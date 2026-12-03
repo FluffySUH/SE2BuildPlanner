@@ -11,6 +11,7 @@ using Keen.Game2.Simulation.WorldObjects.CubeGrids;
 using Keen.Game2.Simulation.WorldObjects.CubeGrids.ResourceDistribution.Conveyors;
 using Keen.Game2.Simulation.WorldObjects.Items;
 using Keen.Game2.Simulation.WorldObjects.Tools;
+using Keen.VRage.Core;
 using Keen.VRage.Core.Game.Components;
 using Keen.VRage.Core.Game.Data;
 using Keen.VRage.Core.Game.Systems;
@@ -37,6 +38,8 @@ internal static class Planner
         public required int Id;
         public required string Key;
         public required string Name;
+        public required Guid Block;
+        public required Vector3D Position;
         public readonly Dictionary<ItemDefinition, FixedPoint> Missing = new();
     }
 
@@ -44,10 +47,33 @@ internal static class Planner
     private static readonly HashSet<string> PlannedTargets = new();
     private static int _nextId = 1;
 
+    /// <summary>The plan as it would be saved. Replaced as a whole, so any thread may read it.</summary>
+    public static volatile IReadOnlyList<SavedEntry> Snapshot = [];
+
     public static void Reset()
     {
         Plan.Clear();
         PlannedTargets.Clear();
+        Snapshot = [];
+    }
+
+    /// <summary>Brings back a saved plan. Parts the game no longer knows are dropped.</summary>
+    public static void Restore(IReadOnlyList<SavedEntry> saved)
+    {
+        foreach (var item in saved)
+        {
+            int id = _nextId++;
+            var entry = new Entry { Id = id, Key = $"saved/{id}", Name = item.Name, Block = item.Block, Position = new Vector3D(item.X, item.Y, item.Z) };
+            foreach (var (guid, amount) in item.Missing)
+                if (amount > 0 && Singleton<DefinitionManager>.Instance.TryGetDefinition<ItemDefinition>(guid, out var part) && part != null)
+                    entry.Missing[part] = (FixedPoint)amount;
+            if (entry.Missing.Count == 0)
+                continue;
+            Plan.Add(entry);
+            PlannedTargets.Add(entry.Key);
+        }
+        if (Plan.Count > 0)
+            Publish($"Restored your build plan ({Plan.Count} block{(Plan.Count == 1 ? "" : "s")}).");
     }
 
     /// <summary>Components still to be fetched, summed over every planned block.</summary>
@@ -171,7 +197,7 @@ internal static class Planner
         var definition = BlockOf(builder);
         if (builder == null || definition == null)
             return;
-        bool added = AddTarget(ProjectedKey(source, child.Hierarchy[0], builder), NameOf(definition), definition.Items);
+        bool added = AddTarget(ProjectedKey(source, child.Hierarchy[0], builder), definition, PositionOf(projection.ProjectionData!, source, child.Hierarchy[0], builder), definition.Items);
         Publish(added ? $"Planned: {NameOf(definition)}" : $"{NameOf(definition)} is already in the plan.");
     }
 
@@ -184,7 +210,7 @@ internal static class Planner
         var roots = bundle.RootBuilders;
         for (int grid = 0; grid < roots.Length; grid++)
             foreach (var child in roots[grid].TryGetDirectChilds())
-                if (BlockOf(child) is CubeBlockDefinition definition && AddTarget(ProjectedKey(source, grid, child), NameOf(definition), definition.Items))
+                if (BlockOf(child) is CubeBlockDefinition definition && AddTarget(ProjectedKey(source, grid, child), definition, PositionOf(bundle, source, grid, child), definition.Items))
                     added++;
         Publish(added > 0 ? $"Planned the whole projection: {added} block(s) added." : "That projection is already in the plan.");
     }
@@ -213,10 +239,10 @@ internal static class Planner
     {
         var missing = MissingParts(block);
         string name = NameOf(block.Definition);
-        if (missing.Count == 0)
-            Publish($"{name} needs no more components.");
+        if (!missing.Any(m => m.Amount > 0))
+            Publish($"{name} has all its parts. It just needs welding.");
         else
-            Publish(AddTarget($"{block.Entity.DEntity}", name, missing) ? $"Planned the rest of: {name}" : $"{name} is already in the plan.");
+            Publish(AddTarget($"{block.Entity.DEntity}", block.Definition, block.Entity.Data.GetWorldTransform().Position, missing) ? $"Planned the rest of: {name}" : $"{name} is already in the plan.");
     }
 
     private static bool HasConveyor(CubeBlockComponent block) => block.Entity.Components.OfType<ConveyorComponent>().Any();
@@ -233,7 +259,7 @@ internal static class Planner
     /// </summary>
     private static void PlanArea(Session server, Vector3D centre, float radius)
     {
-        int found = 0, added = 0;
+        int found = 0, added = 0, supplied = 0;
         var reach = new Vector3D(radius, radius, radius);
         var area = new BoundingBoxD(centre - reach, centre + reach);
         foreach (var grid in server.GetEntitiesOfType<CubeGridComponent>())
@@ -247,8 +273,14 @@ internal static class Planner
             {
                 if (block.BuildProgress >= 1f || !Touches(block.GetTransformedOccupiedCellGroups(), local))
                     continue;
+                var missing = MissingParts(block);
+                if (!missing.Any(m => m.Amount > 0))
+                {
+                    supplied++; // has every part, just isn't welded all the way
+                    continue;
+                }
                 found++;
-                if (AddTarget($"{block.Entity.DEntity}", NameOf(block.Definition), MissingParts(block)))
+                if (AddTarget($"{block.Entity.DEntity}", block.Definition, block.Entity.Data.GetWorldTransform().Position, missing))
                     added++;
             }
         }
@@ -267,13 +299,14 @@ internal static class Planner
                     if (BlockOf(child) is not CubeBlockDefinition definition || !Touches(definition.GetTransformedOccupiedCellGroups(child.GetChildTransform()), local))
                         continue;
                     found++;
-                    if (AddTarget(ProjectedKey(candidate.Entity, grid, child), NameOf(definition), definition.Items))
+                    if (AddTarget(ProjectedKey(candidate.Entity, grid, child), definition, PositionOf(bundle, candidate.Entity, grid, child), definition.Items))
                         added++;
                 }
             }
         }
         Publish(added > 0 ? $"Planned {added} block{(added == 1 ? "" : "s")} in the welder's area."
             : found > 0 ? "Everything in the welder's area is already in the plan."
+            : supplied > 0 ? "The blocks in the welder's area have all their parts. They just need welding."
             : "Nothing unfinished in the welder's area.");
     }
 
@@ -302,11 +335,12 @@ internal static class Planner
         return false;
     }
 
-    private static bool AddTarget(string key, string name, IEnumerable<ItemAmount> items)
+    private static bool AddTarget(string key, CubeBlockDefinition block, Vector3D position, IEnumerable<ItemAmount> items)
     {
-        if (PlannedTargets.Contains(key))
+        // Same spot and same block: a plan restored from a save, or a projection that has since been started.
+        if (PlannedTargets.Contains(key) || Plan.Any(x => x.Block == block.Guid && Vector3D.Distance(in x.Position, in position) < 0.2))
             return false;
-        var entry = new Entry { Id = _nextId++, Key = key, Name = name };
+        var entry = new Entry { Id = _nextId++, Key = key, Name = NameOf(block), Block = block.Guid, Position = position };
         foreach (var item in items)
             if (item.Amount > 0)
                 entry.Missing[item.Item] = entry.Missing.GetValueOrDefault(item.Item) + item.Amount;
@@ -320,6 +354,9 @@ internal static class Planner
     // By position, not child index: indices shift when a projected block gets built.
     private static string ProjectedKey(Entity source, int grid, EntityObjectBuilder block) =>
         $"{source.DEntity}/{grid}/{block.GetChildTransform().Position}";
+
+    private static Vector3D PositionOf(EntityBundle bundle, Entity source, int grid, EntityObjectBuilder block) =>
+        WorldTransform.Transform((Vector3D)block.GetChildTransform().Position, bundle.GetWorldTransform(grid, source.Data.GetWorldTransform()));
 
     private static CubeBlockDefinition? BlockOf(EntityObjectBuilder? builder) =>
         builder?.Definition.TryGetDefinition<CubeBlockComponent, CubeBlockDefinition>();
@@ -504,22 +541,26 @@ internal static class Planner
         var impossible = new List<string>();
         int covered = 0;
         var needed = TotalNeeded();
-        foreach (var (item, amount) in needed)
+        var storage = new Dictionary<ItemDefinition, double>();
+        double InStorage(ItemDefinition item)
         {
-            FixedPoint missing = amount;
-            foreach (var inventory in Reachable(permissions, player, system, nodes, item))
-                if (IsStock(inventory))
-                    missing -= inventory.CountItem(item);
-            foreach (var converter in converters)
-                missing -= AlreadyQueued(converter, item);
-            if (missing <= 0)
-            {
-                covered++;
-                continue;
-            }
+            if (!storage.TryGetValue(item, out double amount))
+                storage[item] = amount = Reachable(permissions, player, system, nodes, item).Where(IsStock).Sum(i => (double)i.CountItem(item));
+            return amount;
+        }
+        var shortages = CraftMath.Solve(needed.ToDictionary(n => n.Key, n => (double)n.Value), InStorage,
+            item => converters.Sum(c => (double)AlreadyQueued(c, item)),
+            item => StillConsumed(converters, item),
+            item => converters.Where(IsRunning).Select(c => RecipeFor(c, item)).FirstOrDefault(r => r != null) is { } recipe
+                ? new CraftMath.Recipe<ItemDefinition>((double)OutputOf(recipe, item), recipe.Inputs.Select(i => (i.Item, (double)i.Amount)).ToList())
+                : null);
+        covered = needed.Count - shortages.Count;
+        foreach (var (item, shortage) in shortages)
+        {
+            var missing = (FixedPoint)shortage;
             var able = converters
                 .Select(c => (Converter: c, Recipe: RecipeFor(c, item)))
-                .Where(x => x.Recipe != null && !x.Converter.Data.Has<DisabledTag>())
+                .Where(x => x.Recipe != null && IsRunning(x.Converter))
                 .OrderBy(x => x.Converter.Data.Get<ItemConverterComponent.ConversionQueueData>().ConversionQueue.Count)
                 .ToList();
             FixedPoint ordered = 0;
@@ -546,8 +587,7 @@ internal static class Planner
         // Extra information only: a problem here must not hide what was queued.
         try
         {
-            var waiting = WaitingFor(converters, needed.Keys, item => Reachable(permissions, player, system, nodes, item)
-                .Where(IsStock).Aggregate((FixedPoint)0, (sum, i) => sum + i.CountItem(item)));
+            var waiting = WaitingFor(converters, needed.Keys, item => (FixedPoint)InStorage(item));
             if (waiting.Count > 0)
                 parts.Add("Queued but waiting for materials: " + string.Join("; ", waiting) + ".");
         }
@@ -586,6 +626,36 @@ internal static class Planner
 
     private static bool IsMaking(ItemConverterComponent converter, ItemDefinition item) =>
         converter.Data.TryGet<ItemConverterComponent.ConversionQueueItem>(out var current) && OutputOf(current.Recipe.Value, item) > 0;
+
+    private static bool IsRunning(ItemConverterComponent converter) => !converter.Data.Has<DisabledTag>();
+
+    /// <summary>
+    /// How much of an item the queues will still take from storage: every queued run's ingredients, less what
+    /// the machines already hold and less what machines are making for each other.
+    /// </summary>
+    private static double StillConsumed(List<ItemConverterComponent> converters, ItemDefinition item)
+    {
+        double total = 0;
+        foreach (var converter in converters)
+        {
+            double wanted = 0;
+            if (converter.Data.TryGet<ItemConverterComponent.ConversionQueueItem>(out var current))
+                Count(current);
+            foreach (var entry in converter.Data.Get<ItemConverterComponent.ConversionQueueData>().ConversionQueue)
+                Count(entry);
+            total += Math.Max(0, wanted - (double)converter.InputInventory.CountItem(item));
+
+            void Count(ItemConverterComponent.ConversionQueueItem entry)
+            {
+                foreach (var input in entry.Recipe.Value.Inputs)
+                    if (input.Item == item)
+                        wanted += (double)input.Amount * entry.Times;
+                if (entry.Requester.HasValue)
+                    total -= (double)OutputOf(entry.Recipe.Value, item) * entry.Times;
+            }
+        }
+        return Math.Max(0, total);
+    }
 
     private static ItemRecipeDefinition? RecipeFor(ItemConverterComponent converter, ItemDefinition item)
     {
@@ -639,6 +709,8 @@ internal static class Planner
             Log.Write(message);
         var rows = Plan.Select(x => new PlanRow(x.Id, x.Name,
             string.Join(", ", x.Missing.Select(m => $"{Format(m.Value)} {NameOf(m.Key)}")))).ToList();
+        Snapshot = Plan.Select(x => new SavedEntry(x.Block, x.Name, x.Position.X, x.Position.Y, x.Position.Z,
+            x.Missing.ToDictionary(m => m.Key.Guid, m => (double)m.Value))).ToList();
         PlanHud.Show(rows, message);
     }
 
