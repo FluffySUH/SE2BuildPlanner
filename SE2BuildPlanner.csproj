@@ -27,6 +27,14 @@
          tools\find-game.ps1 finds the game through Steam and rewrites it. -->
   </PropertyGroup>
 
+  <!-- Build servers name the game folder Game2 or SE2Bin and may have neither Steam nor PowerShell. The
+       boundary check needs PowerShell and only guards code layout, so it runs on developers' PCs only. -->
+  <PropertyGroup>
+    <Game2Dir Condition="'$(Game2Dir)' == '' and '$(Game2)' != ''">$(Game2)</Game2Dir>
+    <Game2Dir Condition="'$(Game2Dir)' == '' and '$(SE2Bin)' != ''">$(SE2Bin)</Game2Dir>
+    <SE2Boundary Condition="'$(SE2Boundary)' == '' and '$(ContinuousIntegrationBuild)' == 'true'">Off</SE2Boundary>
+  </PropertyGroup>
+
   <Import Project="Game2Dir.local.props" Condition="'$(Game2Dir)' == '' and Exists('Game2Dir.local.props')" />
 
   <PropertyGroup>

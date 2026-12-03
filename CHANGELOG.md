@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Builds on servers without Steam or PowerShell. Nothing changes in the game.
+
 ## 0.2.0
 
 - The plan is saved with the world and restored when you load that save.
