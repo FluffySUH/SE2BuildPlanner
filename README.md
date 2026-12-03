@@ -25,6 +25,7 @@ Hold a welder, a grinder or nothing.
 | Input | Looking at | What happens |
 |---|---|---|
 | Right-click | Unfinished or projected block | Adds it to the plan |
+| Right-click with an area welder | Unfinished or projected block | Adds every unfinished and projected block in the welder's area |
 | Ctrl + right-click | Projection | Adds the whole projection |
 | Shift + right-click | Finished block on a conveyor network | Queues crafting for missing parts |
 | Right-click | Finished block on a conveyor network | Takes planned parts from storage |
@@ -93,7 +94,7 @@ file from `%APPDATA%\SpaceEngineers2\BuildPlanner\`.
 You need the .NET SDK 9 or newer and the Steam version of the game. The project finds the game itself.
 
 - `run-game.ps1` builds the plugin and starts the game with it.
-- `package.ps1 -Version 0.1.0` makes the release zip in `dist\`.
+- `package.ps1 -Version 0.1.1` makes the release zip in `dist\`.
 
 Code that touches the game is in `Game\`, and the on-screen list is in `PlanHud.cs`.
 

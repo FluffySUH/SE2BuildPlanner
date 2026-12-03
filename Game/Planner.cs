@@ -1,15 +1,18 @@
 using Keen.Game2.Game.DefaultDefinitions;
 using Keen.Game2.Simulation.GameSystems.BlockPlacement.Projections;
+using Keen.Game2.Simulation.GameSystems.EntityDetection;
 using Keen.Game2.Simulation.GameSystems.Ownership;
 using Keen.Game2.Simulation.GameSystems.Permissions;
 using Keen.Game2.Simulation.WorldObjects.Characters;
 using Keen.Game2.Simulation.WorldObjects.CubeBlocks;
 using Keen.Game2.Simulation.WorldObjects.CubeBlocks.Production.ItemConverters;
 using Keen.Game2.Simulation.WorldObjects.CubeBlocks.ResourceDistribution.Conveyors;
+using Keen.Game2.Simulation.WorldObjects.CubeGrids;
 using Keen.Game2.Simulation.WorldObjects.CubeGrids.ResourceDistribution.Conveyors;
 using Keen.Game2.Simulation.WorldObjects.Items;
 using Keen.Game2.Simulation.WorldObjects.Tools;
 using Keen.VRage.Core.Game.Components;
+using Keen.VRage.Core.Game.Data;
 using Keen.VRage.Core.Game.Systems;
 using Keen.VRage.DCS.Accessors;
 using Keen.VRage.DCS.Components;
@@ -130,6 +133,14 @@ internal static class Planner
         }
 
         var projection = target.TryGet<ProjectionSourceComponent>();
+        // An area tool plans everything in its sphere. A finished conveyor block still means "use the
+        // network", so parts can be fetched with the area welder in hand.
+        if (command == PlannerCommand.Use && tool != null && AreaRadius(tool) is float radius && provider.InteractionPoint is Vector3D centre
+            && (projection != null || target.TryGet<CubeBlockComponent>() is { } aimed && (aimed.BuildProgress < 1f || !HasConveyor(aimed))))
+        {
+            PlanArea(server, centre, radius);
+            return;
+        }
         if (projection != null)
         {
             if (command == PlannerCommand.UseAll)
@@ -178,7 +189,7 @@ internal static class Planner
         Publish(added > 0 ? $"Planned the whole projection: {added} block(s) added." : "That projection is already in the plan.");
     }
 
-    private static void PlanUnfinishedBlock(CubeBlockComponent block)
+    private static List<ItemAmount> MissingParts(CubeBlockComponent block)
     {
         var missing = new List<ItemAmount>();
         var buffer = new Buffer<ItemAmount>(32, Allocator.Pool);
@@ -195,11 +206,100 @@ internal static class Planner
         {
             buffer.Dispose();
         }
+        return missing;
+    }
+
+    private static void PlanUnfinishedBlock(CubeBlockComponent block)
+    {
+        var missing = MissingParts(block);
         string name = NameOf(block.Definition);
         if (missing.Count == 0)
             Publish($"{name} needs no more components.");
         else
             Publish(AddTarget($"{block.Entity.DEntity}", name, missing) ? $"Planned the rest of: {name}" : $"{name} is already in the plan.");
+    }
+
+    private static bool HasConveyor(CubeBlockComponent block) => block.Entity.Components.OfType<ConveyorComponent>().Any();
+
+    /// <summary>Radius of a held area tool, or null for a normal one.</summary>
+    private static float? AreaRadius(Entity tool) =>
+        tool.Components.OfType<AreaIntegrityToolEntityDetectorComponent>().Any()
+            ? (tool.TryGet(AreaIntegrityToolEntityDetectorComponent.AREA_DETECTOR_TAG) as SphereShapeEntityDetectorComponent)?.Definition.QueryRadius
+            : null;
+
+    /// <summary>
+    /// Plans every unfinished and projected block the area tool would reach. The tool's own block list is
+    /// only filled while it is welding, so this repeats its test: occupied cells against the sphere.
+    /// </summary>
+    private static void PlanArea(Session server, Vector3D centre, float radius)
+    {
+        int found = 0, added = 0;
+        var reach = new Vector3D(radius, radius, radius);
+        var area = new BoundingBoxD(centre - reach, centre + reach);
+        foreach (var grid in server.GetEntitiesOfType<CubeGridComponent>())
+        {
+            var blocks = grid.TryGet<CubeGridComponent>();
+            if (blocks == null || !BoundingBoxData.GetWorldAABB(grid).Intersects(area))
+                continue;
+            var local = new BoundingSphere(CubeGridCoords.WorldToLocal(centre, grid.Data.GetWorldTransform()), radius);
+            var size = new Vector3(radius, radius, radius);
+            foreach (var block in BlocksIn(blocks, CubeGridCoords.LocalToGrid(new BoundingBox(local.Center - size, local.Center + size))))
+            {
+                if (block.BuildProgress >= 1f || !Touches(block.GetTransformedOccupiedCellGroups(), local))
+                    continue;
+                found++;
+                if (AddTarget($"{block.Entity.DEntity}", NameOf(block.Definition), MissingParts(block)))
+                    added++;
+            }
+        }
+        foreach (var candidate in server.SessionComponents.TryGet<GridProjectionsSessionComponent>()?.Projections.ToList() ?? [])
+        {
+            var bundle = candidate.Source.ProjectionData;
+            if (bundle == null || !candidate.AggregatedWorldBoundingBox.Intersects(area))
+                continue;
+            var origin = candidate.Entity.Data.GetWorldTransform();
+            var roots = bundle.RootBuilders;
+            for (int grid = 0; grid < roots.Length; grid++)
+            {
+                var local = new BoundingSphere(CubeGridCoords.WorldToLocal(centre, bundle.GetWorldTransform(grid, origin)), radius);
+                foreach (var child in roots[grid].TryGetDirectChilds())
+                {
+                    if (BlockOf(child) is not CubeBlockDefinition definition || !Touches(definition.GetTransformedOccupiedCellGroups(child.GetChildTransform()), local))
+                        continue;
+                    found++;
+                    if (AddTarget(ProjectedKey(candidate.Entity, grid, child), NameOf(definition), definition.Items))
+                        added++;
+                }
+            }
+        }
+        Publish(added > 0 ? $"Planned {added} block{(added == 1 ? "" : "s")} in the welder's area."
+            : found > 0 ? "Everything in the welder's area is already in the plan."
+            : "Nothing unfinished in the welder's area.");
+    }
+
+    private static List<CubeBlockComponent> BlocksIn(CubeGridComponent grid, BoundingBoxI cells)
+    {
+        var result = new List<CubeBlockComponent>();
+        var buffer = new Buffer<CubeBlockComponent>(64, Allocator.Pool);
+        try
+        {
+            grid.CubeBlockStorage.GetCubeBlocks(cells, buffer);
+            for (int i = 0; i < buffer.Count; i++)
+                result.Add(buffer[i]);
+        }
+        finally
+        {
+            buffer.Dispose();
+        }
+        return result.Distinct().ToList();
+    }
+
+    private static bool Touches(CubeBlockDefinition.OccupiedGridCellsEnumerator groups, BoundingSphere local)
+    {
+        foreach (var cells in groups)
+            if (local.Intersects(CubeGridCoords.GridToLocal(cells)))
+                return true;
+        return false;
     }
 
     private static bool AddTarget(string key, string name, IEnumerable<ItemAmount> items)
@@ -443,8 +543,49 @@ internal static class Planner
             parts.Add(covered == needed.Count ? "Everything is already in storage or being crafted." : $"{covered} item type(s) already in storage or queued.");
         if (impossible.Count > 0)
             parts.Add("Can't craft here: " + string.Join(", ", impossible) + " (no running machine for it, or its queue is full).");
+        // Extra information only: a problem here must not hide what was queued.
+        try
+        {
+            var waiting = WaitingFor(converters, needed.Keys, item => Reachable(permissions, player, system, nodes, item)
+                .Where(IsStock).Aggregate((FixedPoint)0, (sum, i) => sum + i.CountItem(item)));
+            if (waiting.Count > 0)
+                parts.Add("Queued but waiting for materials: " + string.Join("; ", waiting) + ".");
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"Material check failed: {ex}");
+        }
         Publish(string.Join(" ", parts));
     }
+
+    /// <summary>
+    /// Planned items that sit in a queue because an ingredient is nowhere: not in the machine, not in
+    /// storage and not being made. The game keeps such entries queued until the material turns up.
+    /// </summary>
+    private static List<string> WaitingFor(List<ItemConverterComponent> converters, IEnumerable<ItemDefinition> items, Func<ItemDefinition, FixedPoint> inStorage)
+    {
+        var result = new List<string>();
+        foreach (var item in items)
+        {
+            var lacking = new HashSet<ItemDefinition>();
+            foreach (var converter in converters)
+                foreach (var entry in converter.Data.Get<ItemConverterComponent.ConversionQueueData>().ConversionQueue)
+                {
+                    var recipe = entry.Recipe.Value;
+                    if (entry.Requester.HasValue || OutputOf(recipe, item) <= 0)
+                        continue;
+                    foreach (var input in recipe.Inputs)
+                        if (converter.InputInventory.CountItem(input.Item) + inStorage(input.Item) < input.Amount && !converters.Any(c => IsMaking(c, input.Item)))
+                            lacking.Add(input.Item);
+                }
+            if (lacking.Count > 0)
+                result.Add($"{NameOf(item)} needs {string.Join(", ", lacking.Select(NameOf))}");
+        }
+        return result;
+    }
+
+    private static bool IsMaking(ItemConverterComponent converter, ItemDefinition item) =>
+        converter.Data.TryGet<ItemConverterComponent.ConversionQueueItem>(out var current) && OutputOf(current.Recipe.Value, item) > 0;
 
     private static ItemRecipeDefinition? RecipeFor(ItemConverterComponent converter, ItemDefinition item)
     {
