@@ -20,6 +20,10 @@ network.
   across the network, not only into the block you clicked.
 - **Edit the plan.** Press Tab and click the × next to a block to remove it.
 
+**Not the same as [LW Build Planner](https://github.com/lwolf1965/LW-Build-Planner).** That one plans builds and
+blueprints from the G menu and manages the crafting orders. This one works on the blocks in front of you, and
+collects and stores the parts too.
+
 ## Controls
 
 Hold a welder, a grinder or nothing.
@@ -39,8 +43,7 @@ Tools, weapons, ammo, consumables and datapads always stay with you when storing
 
 ### Changing the keys
 
-Create `keys.json` next to `SE2BuildPlanner.dll` and list only what you want to change. If you use Pulsar, put it in
-`%APPDATA%\SpaceEngineers2\BuildPlanner\` instead.
+Create `keys.json` in `%APPDATA%\SpaceEngineers2\BuildPlanner\` and list only what you want to change:
 
 ```json
 {
@@ -80,7 +83,8 @@ read it or build it yourself.
 
 ## Known limits
 
-- Single player only.
+- Made for single player. It hasn't been tested when you host a game for others, and it does nothing on
+  someone else's server.
 - Changes to the plan since the last save are lost when you leave without saving, like everything else.
 - It only uses blocks owned by you or your faction.
 - Pipes with a dead end don't work. Click a pipe between two machines, or a container.
@@ -98,7 +102,7 @@ file from `%APPDATA%\SpaceEngineers2\BuildPlanner\`.
 You need the .NET SDK 9 or newer and the Steam version of the game. The project finds the game itself.
 
 - `run-game.ps1` builds the plugin and starts the game with it.
-- `package.ps1 -Version 0.2.0` makes the release zip in `dist\`.
+- `package.ps1 -Version 0.2.2` makes the release zip in `dist\`.
 
 Code that touches the game is in `Game\`. The on-screen list is in `PlanHud.cs`, the crafting maths in
 `CraftMath.cs` and plan saving in `PlanStore.cs`.

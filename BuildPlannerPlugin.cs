@@ -32,8 +32,6 @@ public class BuildPlannerPlugin : IPlugin, IDisposable
         // Keep the constructor tiny. The game relaunches itself once at startup, so this runs in
         // a bootstrapper process too, long before the engine or Avalonia exist. Never patch,
         // bind ports or touch game/Avalonia types here.
-        Log.Init("BuildPlanner");
-        Log.Write("Plugin loaded.");
         _timer = new Timer(_ => Pump(), null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(1));
     }
 
@@ -47,9 +45,22 @@ public class BuildPlannerPlugin : IPlugin, IDisposable
                 if (!_installed)
                 {
                     _installed = true;
+                    // Opened here, not in the constructor: the game's bootstrapper process often ends before this.
+                    Log.Init("BuildPlanner");
+                    DeleteOldLogs();
+                    Log.Write("Plugin loaded.");
+                    // Follows the game's -appData: argument; by default %APPDATA%\SpaceEngineers2.
+                    string data = Path.Combine(Singleton<VRageCore>.Instance.AppDataPath, "BuildPlanner");
+                    PluginKeys.Folder = data;
+                    PlanStore.Folder = Path.Combine(data, "plans");
                     // Declares every feature, checks all its game hooks/members exist, then patches
                     // only the features that are complete. Logs one ON/OFF line per feature.
-                    try { Feature.InstallAll(new HarmonyLib.Harmony("se2.BuildPlanner".ToLowerInvariant())); }
+                    try
+                    {
+                        var harmony = new HarmonyLib.Harmony("se2.buildplanner");
+                        Feature.InstallAll(harmony);
+                        global::SE2BuildPlanner.Game.Hooks.Install(harmony);
+                    }
                     catch (Exception ex) { Log.Write($"Install failed: {ex}"); }
                 }
 
@@ -72,7 +83,21 @@ public class BuildPlannerPlugin : IPlugin, IDisposable
         {
             Log.Write($"Pump error: {ex.Message}");
         }
-        Log.Flush();
+        if (_installed)
+            Log.Flush(); // before the log is open, flushing would drop the lines
+    }
+
+    /// <summary>Keeps the newest logs only. Touches nothing but this plugin's own log files.</summary>
+    private static void DeleteOldLogs()
+    {
+        const int keep = 10;
+        try
+        {
+            if (Path.GetDirectoryName(Log.Path) is { } folder)
+                foreach (var old in new DirectoryInfo(folder).GetFiles("BuildPlanner_*.log").OrderByDescending(x => x.LastWriteTimeUtc).Skip(keep))
+                    old.Delete();
+        }
+        catch (Exception ex) { Log.Write($"Could not delete old logs: {ex.Message}"); }
     }
 
     public void Dispose()

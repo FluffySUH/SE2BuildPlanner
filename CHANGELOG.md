@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.2
+
+- Errors from the game or other plugins keep their full stack trace in logs and crash reports.
+- `keys.json` is now always read from `%APPDATA%\SpaceEngineers2\BuildPlanner\`, not from next to the DLL.
+- Plans and keys follow the game's `-appData:` argument.
+- Only the newest 10 logs are kept.
+
 ## 0.2.1
 
 - Builds on servers without Steam or PowerShell. Nothing changes in the game.

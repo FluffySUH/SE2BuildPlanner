@@ -1,3 +1,5 @@
+using System.Reflection;
+using HarmonyLib;
 using Keen.Game2.Client.GameSystems.PlayerControl;
 using Keen.Game2.Game.SessionComponents;
 using Keen.Game2.Simulation.GameSystems.Ownership;
@@ -21,6 +23,8 @@ internal static class Hooks
 {
     public static Feature Main = null!, Saving = null!;
 
+    private static MethodBase? _sceneTick, _saveCompleted;
+
     private static Session? _plannedIn;
     private static Session? _loadedFor;
     private static volatile IReadOnlyList<SavedEntry>? _restore;
@@ -29,10 +33,25 @@ internal static class Hooks
 
     public static void Declare()
     {
-        Main = Feature.Define("Build planner", f =>
-            f.Postfix(typeof(Scene), "Tick", typeof(Hooks), nameof(AfterSceneTick)));
+        Main = Feature.Define("Build planner", f => _sceneTick = f.NeedMethod(typeof(Scene), "Tick"));
         Saving = Feature.Define("Plan saved with the world", f =>
-            f.Postfix(typeof(SaveSessionComponent), "NotifyClientSaveCompletedAsync", typeof(Hooks), nameof(AfterSave)), Main);
+            _saveCompleted = f.NeedMethod(typeof(SaveSessionComponent), "NotifyClientSaveCompletedAsync"), Main);
+    }
+
+    /// <summary>
+    /// Installs the hooks, once, after the features are checked. They are plain postfixes on purpose, not
+    /// f.Postfix: that also adds a Harmony finalizer, and a finalizer on Scene.Tick cuts the stack trace of
+    /// every exception the game or another plugin throws during a frame. Our own code catches its own errors.
+    /// </summary>
+    public static void Install(Harmony harmony)
+    {
+        if (Main.On)
+            harmony.Patch(_sceneTick, postfix: new HarmonyMethod(typeof(Hooks), nameof(AfterSceneTick)));
+        if (Saving.On)
+            harmony.Patch(_saveCompleted, postfix: new HarmonyMethod(typeof(Hooks), nameof(AfterSave)));
+        foreach (var method in new[] { _sceneTick, _saveCompleted })
+            if (method != null && Harmony.GetPatchInfo(method) is { } info)
+                Log.Write($"Hooked {method.DeclaringType?.Name}.{method.Name} (postfix {info.Postfixes.Count(x => x.owner == harmony.Id)}, finalizer {info.Finalizers.Count(x => x.owner == harmony.Id)}).");
     }
 
     /// <summary>Engine thread, 1 Hz.</summary>
@@ -87,7 +106,10 @@ internal static class Hooks
     }
 
     /// <summary>Runs for manual saves and autosaves, after the game has written the save.</summary>
-    private static void AfterSave(Session session, ContainerId containerId, BackupId? backupId)
+    private static void AfterSave(Session session, ContainerId containerId, BackupId? backupId) =>
+        Saving.Run(() => SavePlan(session, containerId, backupId));
+
+    private static void SavePlan(Session session, ContainerId containerId, BackupId? backupId)
     {
         if (!ReferenceEquals(session, Sessions.Server))
             return;
@@ -119,10 +141,16 @@ internal static class Hooks
     /// <summary>Server thread: the only place the planner touches inventories and queues.</summary>
     private static void AfterSceneTick(Scene __instance)
     {
+        // Runs for every scene, every tick: leave at once when there is nothing to do.
         if (PlannerInput.Commands.IsEmpty && _restore == null)
             return;
+        Main.Run(() => ProcessRequests(__instance));
+    }
+
+    private static void ProcessRequests(Scene scene)
+    {
         var server = Sessions.Server;
-        if (server == null || !ReferenceEquals(server.Scene, __instance))
+        if (server == null || !ReferenceEquals(server.Scene, scene))
             return;
         if (!ReferenceEquals(_plannedIn, server))
         {

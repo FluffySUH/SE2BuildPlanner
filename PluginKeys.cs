@@ -12,7 +12,7 @@ namespace SE2BuildPlanner;
 ///   bool down = kb.GetDigitalState(ToggleKey);
 ///   Toast($"Press {PluginKeys.Label("toggle", "Keyboard::Numpad5")} to close");
 /// </code>
-/// To rebind, the player puts a keys.json next to the plugin DLL: {"toggle": "Keyboard::F6"}.
+/// To rebind, the player puts a keys.json in the plugin's data folder: {"toggle": "Keyboard::F6"}.
 /// Without the file, or for an id it doesn't mention or can't parse, the default is used. What was
 /// resolved is written to keys.log beside it.
 /// </summary>
@@ -80,10 +80,8 @@ internal static class PluginKeys
         }
     }
 
-    // Pulsar compiles the plugin in memory, so there is no DLL folder: use the log folder, never the game's.
-    private static string Folder => typeof(PluginKeys).Assembly.Location is { Length: > 0 } dll
-        ? Path.GetDirectoryName(dll)!
-        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SpaceEngineers2", "BuildPlanner");
+    /// <summary>The plugin's data folder, set at startup. Never the DLL's: Pulsar empties that on every update.</summary>
+    internal static string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SpaceEngineers2", "BuildPlanner");
 
     private static Dictionary<string, string> Load()
     {
