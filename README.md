@@ -58,6 +58,19 @@ Create `keys.json` in `%APPDATA%\SpaceEngineers2\BuildPlanner\` and list only wh
 
 You need Space Engineers 2 from Steam, version 4.0.0.3169 or newer.
 
+### With Pulsar (recommended)
+
+SE2 Build Planner is listed in [PluginHub](https://github.com/StarCpt/PluginHub-SE2), so [Pulsar](https://github.com/SpaceGT/Pulsar)
+can install and update it for you:
+
+1. Start Space Engineers 2 with Pulsar's `Modern` launcher.
+2. Open Pulsar's plugin list, tick **SE2 Build Planner** and restart when asked.
+
+Pulsar builds the plugin from this repository's source on your PC. Don't also load it with `-plugins:` or
+`launch.cmd`, or it runs twice.
+
+### Without Pulsar
+
 1. Download the zip from [Releases](../../releases) and unzip it anywhere.
 2. Close the game if it's running.
 3. Double-click `launch.cmd`. It finds the game through Steam and starts it with the plugin.
@@ -72,7 +85,7 @@ plugins with `;` inside the quotes.
 -plugins:"C:\path\to\SE2BuildPlanner.dll"
 ```
 
-**To remove it,** start the game normally and delete the folder. Nothing is stored in your world. Saved plans
+**To remove it,** untick it in Pulsar, or start the game normally and delete the folder. Nothing is stored in your world. Saved plans
 are in `%APPDATA%\SpaceEngineers2\BuildPlanner\plans\`.
 
 ## Is it safe?
