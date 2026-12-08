@@ -52,6 +52,7 @@ public class BuildPlannerPlugin : IPlugin, IDisposable
                     // Follows the game's -appData: argument; by default %APPDATA%\SpaceEngineers2.
                     string data = Path.Combine(Singleton<VRageCore>.Instance.AppDataPath, "BuildPlanner");
                     PluginKeys.Folder = data;
+                    PlanHud.Folder = data;
                     PlanStore.Folder = Path.Combine(data, "plans");
                     // Declares every feature, checks all its game hooks/members exist, then patches
                     // only the features that are complete. Logs one ON/OFF line per feature.

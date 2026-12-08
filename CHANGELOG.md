@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+- Move the list: press Tab and drag it by its title. It remembers the spot, and **Reset position** puts it back.
+- Fold the list down to one line with the − button next to its title.
+- One more safety check, so a problem reading the keys can never reach the game.
+
 ## 0.2.2
 
 - Errors from the game or other plugins keep their full stack trace in logs and crash reports.

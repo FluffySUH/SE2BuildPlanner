@@ -30,6 +30,7 @@ internal static class Hooks
     private static volatile IReadOnlyList<SavedEntry>? _restore;
     private static Task _writes = Task.CompletedTask;
     private static IdentityId? _player;
+    private static volatile bool _tickBroken;
 
     public static void Declare()
     {
@@ -141,9 +142,21 @@ internal static class Hooks
     /// <summary>Server thread: the only place the planner touches inventories and queues.</summary>
     private static void AfterSceneTick(Scene __instance)
     {
-        // Runs for every scene, every tick: leave at once when there is nothing to do.
-        if (PlannerInput.Commands.IsEmpty && _restore == null)
+        // Runs for every scene, every tick: leave at once when there is nothing to do. The check is guarded
+        // too, because it is the first use of PlannerInput and nothing may ever escape into the game's tick.
+        if (_tickBroken)
             return;
+        try
+        {
+            if (PlannerInput.Commands.IsEmpty && _restore == null)
+                return;
+        }
+        catch (Exception ex)
+        {
+            _tickBroken = true;
+            Log.Write($"Planner input unavailable, planner stopped: {ex}");
+            return;
+        }
         Main.Run(() => ProcessRequests(__instance));
     }
 

@@ -38,8 +38,15 @@ Hold a welder, a grinder or nothing.
 | Alt + right-click | Finished block on a conveyor network | Stores your items (works with any tool in hand) |
 | Ctrl + Shift + right-click | Any block | Clears the plan |
 | Tab, then click × | The list on the left | Removes one block |
+| Tab, then drag the list's title | The list | Moves the list. It stays where you put it |
+| Tab, then click − or + | The list's title | Folds the list down to one line, or opens it again |
 
 Tools, weapons, ammo, consumables and datapads always stay with you when storing.
+
+### Moving the list
+
+Press Tab and drag the list by its title. **Reset position** (with Tab open) puts it back. The position is saved
+as a share of the screen in `%APPDATA%\SpaceEngineers2\BuildPlanner\hud.json`, so it survives a change of resolution.
 
 ### Changing the keys
 
@@ -115,7 +122,7 @@ file from `%APPDATA%\SpaceEngineers2\BuildPlanner\`.
 You need the .NET SDK 9 or newer and the Steam version of the game. The project finds the game itself.
 
 - `run-game.ps1` builds the plugin and starts the game with it.
-- `package.ps1 -Version 0.2.2` makes the release zip in `dist\`.
+- `package.ps1 -Version 0.3.0` makes the release zip in `dist\`.
 
 Code that touches the game is in `Game\`. The on-screen list is in `PlanHud.cs`, the crafting maths in
 `CraftMath.cs` and plan saving in `PlanStore.cs`.
